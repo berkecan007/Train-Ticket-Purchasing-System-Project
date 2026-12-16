@@ -15,3 +15,8 @@ stations, routes, route_stops, train_types, trains, wagons, seat_classes, seats,
 ## Notes
 - Network: 12 stations, 1,175 km (Gaziantep to Muğla)
 - Train: 1 Business wagon (10 seats) + 3 Economy wagons (40 seats each)
+
+## Seeds
+- `seeds/001_seed_data.sql`: reference data (12 stations, 2 routes, 24 route stops, 2 train types, 8 trains, 32 wagons, 1040 seats, 56 trips, seat classes, occupancy tiers). Tickets are intentionally empty.
+
+## Setup (local PostgreSQL)
