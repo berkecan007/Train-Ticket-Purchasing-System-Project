@@ -1,0 +1,10 @@
+.env
+*.dump
+*.backup
+pgdata/
+.vscode/*
+!.vscode/settings.json
+__pycache__/
+.venv/
+node_modules/
+Thumbs.db
