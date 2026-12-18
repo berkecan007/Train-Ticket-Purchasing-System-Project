@@ -63,6 +63,18 @@ function ticketPrice() {
   return state.journey.prices[state.wagon.className];
 }
 
+// Varış saati yazısı. Backend henüz göndermiyorsa null gelir.
+function arrivalText(journey) {
+  if (!journey.arrive) return 'Not available yet';
+  return journey.arrive + (journey.nextDay ? ' (+1)' : '');
+}
+
+// Kartın ortasındaki kısa bilgi: süre varsa süre, yoksa mesafe
+function tripInfoText(journey) {
+  if (journey.duration) return journey.duration;
+  return journey.distanceKm ? `${Math.round(journey.distanceKm)} km` : 'Direct';
+}
+
 // Bugünün tarihi, YYYY-AA-GG biçiminde (yerel saate göre)
 function todayText() {
   const now = new Date();
@@ -193,12 +205,12 @@ function renderJourneys() {
           <div class="journey-station">${escapeHTML(stationName(state.origin))}</div>
         </div>
         <div class="journey-route">
-          <span>${journey.duration} · ${escapeHTML(journey.name)}</span>
+          <span>${tripInfoText(journey)} · ${escapeHTML(journey.name)}</span>
           <div class="line"></div>
-          <span>Arrives ${journey.arrive}${journey.nextDay ? ' (+1)' : ''} · Direct service</span>
+          <span>${journey.arrive ? `Arrives ${arrivalText(journey)}` : 'Arrival time to be announced'} · Direct service</span>
         </div>
         <div class="journey-price">
-          ${money(journey.prices.Economy)}<small>per passenger · from</small>
+          ${money(Math.min(...Object.values(journey.prices)))}<small>per passenger · from</small>
           <button class="primary-button" data-journey="${index}" type="button">Select →</button>
         </div>
       </article>`).join('');
@@ -219,7 +231,12 @@ function selectJourney(index) {
 /* ---------- 5. Vagon seçimi ---------- */
 
 function renderWagons() {
-  $('wagonList').innerHTML = wagons.map((wagon, index) => `
+  // Seferde fiyatı olmayan (satışta olmayan) sınıflar gösterilmez
+  const shown = wagons
+    .map((wagon, index) => ({ wagon, index }))
+    .filter(({ wagon }) => state.journey.prices[wagon.className] !== undefined);
+
+  $('wagonList').innerHTML = shown.map(({ wagon, index }) => `
     <article class="wagon-card" data-wagon="${index}" tabindex="0" role="button" aria-pressed="false">
       <span class="wagon-label">${wagon.className.toUpperCase()}</span>
       <span class="wagon-check">○</span>
@@ -267,7 +284,7 @@ async function renderSeats() {
   // Bu yolculuk için dolu koltukları al
   let occupied = [];
   try {
-    occupied = await api.getOccupiedSeats(state.journey.tripId, wagon.wagonNo, state.origin, state.destination);
+    occupied = await api.getOccupiedSeats(state.journey, wagon.wagonNo);
   } catch (error) {
     toast(error.message);
   }
@@ -360,8 +377,8 @@ function renderSummary() {
       ${row('Date', state.date)}
       ${row('Train', state.journey.name)}
       ${row('Departure', state.journey.depart)}
-      ${row('Arrival', state.journey.arrive + (state.journey.nextDay ? ' (+1)' : ''))}
-      ${row('Duration', state.journey.duration)}
+      ${row('Arrival', arrivalText(state.journey))}
+      ${row(state.journey.duration ? 'Duration' : 'Distance', tripInfoText(state.journey))}
     </div>
     <div class="summary-block">
       <h3>Passenger & seat</h3>
@@ -384,11 +401,9 @@ async function confirmBooking() {
 
   try {
     const result = await api.createBooking({
-      tripId: state.journey.tripId,
-      wagon: state.wagon.wagonNo,
+      journey: state.journey,
+      wagon: state.wagon,
       seat: state.seat,
-      from: state.origin,
-      to: state.destination,
       passenger: state.passenger
     });
     state.reference = result.reference;
