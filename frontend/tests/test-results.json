@@ -68,7 +68,7 @@
     "description": "Booking summary accuracy",
     "precondition": "Valid passenger and selected journey/wagon/seat",
     "expected": "Summary displays all selected values",
-    "actual": "Journey details\nRoute\nGaziantep \u2192 Adana\nDate\n2027-01-15\nTrain\nF-101 \u00b7 Fast\nDeparture\n08:00\nArrival\n09:50\nDuration\n1h 50m\nPassenger & seat\nPassenger\nAlex Morgan\nEmail\nalex@example.com\nPhone\n+90 555 123 4567\nWagon\nEconomy 1\nSeat\n5A\nFare summary\nOne pas",
+    "actual": "Journey details\nRoute\nGaziantep \u2192 Adana\nDate\n2027-01-17\nTrain\nF-101 \u00b7 Fast\nDeparture\n08:00\nArrival\n09:50\nDuration\n1h 50m\nPassenger & seat\nPassenger\nAlex Morgan\nEmail\nalex@example.com\nPhone\n+90 555 123 4567\nWagon\nEconomy 1\nSeat\n5A\nFare summary\nOne pas",
     "status": "PASS"
   },
   {
@@ -76,7 +76,7 @@
     "description": "Demo confirmation",
     "precondition": "Valid summary; user confirms",
     "expected": "Local sample reference shown; no real booking",
-    "actual": "RAIL-TU6RN9",
+    "actual": "RAIL-CUU1LO",
     "status": "PASS"
   },
   {
@@ -133,6 +133,14 @@
     "precondition": "Gaziantep to Adana selected, swap clicked",
     "expected": "Adana to Gaziantep search shows 3 journeys",
     "actual": "('4', '1'); 3 cards; Adana \u2192 Gaziantep",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-18",
+    "description": "Server mode matches docs/api.md (mock responses)",
+    "precondition": "Mock backend returns api.md-shaped JSON; Gaziantep to Adana; Economy 1; seat 5A",
+    "expected": "Correct requests sent; 1A disabled; reference RAIL-000101; arrival shown as not yet available",
+    "actual": "wagons=3; 1A disabled=True; ref=RAIL-000101; booking body={'trip_id': 12, 'seat_id': 250, 'from_stop': 1, 'to_stop': 4, 'passenger_name': 'Alex Morgan', 'expected_price_tl': 240}",
     "status": "PASS"
   }
 ]

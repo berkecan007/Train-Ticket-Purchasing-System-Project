@@ -21,6 +21,7 @@
 | UI-15 | Past travel date | Gaziantep–Adana; yesterday | Validation message; no results | Past-date message displayed | PASS |
 | UI-16 | Seat kept after going back | Select 5A, continue, return to seat map | 5A still selected | “Seat 5A” shown | PASS |
 | UI-17 | Return direction | Gaziantep–Adana selected; click swap | Adana → Gaziantep search shows 3 journeys | Stations swapped; 3 journey cards | PASS |
+| UI-18 | Server mode matches `docs/api.md` | Mock backend with api.md-shaped JSON; Gaziantep–Adana; Economy 1; seat 5A | Requests use api.md field names; 1A disabled; reference `RAIL-000101`; arrival shown as not yet available | All requests and the booking body matched | PASS |
 
 ## Interpretation and limitations
-All 17 checks above were executed against the frontend prototype and passed in the stated browser environment. These checks ran in sample-data mode (no backend). The Flask API and PostgreSQL connection were not covered by these tests. They do not verify PostgreSQL constraints, server-side segment conflict handling, concurrent purchases, dynamic pricing calculations, payment processing, or real reservation persistence. Those require integration and separate backend tests.
+All 18 checks above were executed against the frontend prototype and passed in the stated browser environment. These checks ran in sample-data mode (no backend). UI-18 checks the request and response format against `docs/api.md` with a mocked backend. The real backend and PostgreSQL were not covered. They do not verify PostgreSQL constraints, server-side segment conflict handling, concurrent purchases, dynamic pricing calculations, payment processing, or real reservation persistence. Those require integration and separate backend tests.
