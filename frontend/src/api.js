@@ -2,66 +2,132 @@
   Veri katmanı: sitenin tüm veri istekleri buradan geçer.
 
   İki çalışma şekli vardır:
-    1. Sunucu modu  : Flask API'ye (backend/app/api.py) istek atar, veriler PostgreSQL'den gelir.
-    2. Örnek veri   : Sunucu olmadan çalışır (index.html'e çift tıklayınca veya adresin sonuna ?sample yazınca).
+    1. Sunucu modu : Backend API'ye istek atar (adresler docs/api.md dosyasındaki taslağa göredir).
+    2. Örnek veri  : Backend olmadan çalışır, veriler bu dosyanın içindedir.
 
-  İki mod da aynı biçimde cevap verir, bu yüzden app.js hangisinin kullanıldığını bilmek zorunda değildir.
+  Hangi mod kullanılır?
+    - Adrese ?api eklenirse    -> sunucu modu
+    - Adrese ?sample eklenirse -> örnek veri
+    - Hiçbiri yoksa: index.html'e çift tıklayıp dosya olarak açtıysan örnek veri,
+      bir web sunucusu üzerinden (http://...) açtıysan sunucu modu.
 
-  Fonksiyonlar:
-    getStations()                              -> [{ id, name }]
-    searchJourneys(from, to, date)             -> [{ tripId, name, depart, arrive, nextDay, duration, prices }]
-    getOccupiedSeats(tripId, wagonNo, from, to) -> ['1A', '3B', ...]
-    createBooking(bilgiler)                    -> { reference, price }
+  İki mod da aynı biçimde cevap verir, bu yüzden app.js hangisinin kullanıldığını bilmez.
+
+  Fonksiyonlar (journey = searchJourneys'in döndürdüğü sefer nesnesi):
+    getStations()                      -> [{ id, name }]
+    searchJourneys(from, to, date)     -> [{ tripId, fromStop, toStop, name, depart, arrive, nextDay,
+                                             duration, distanceKm, prices: { Economy, Business } }]
+    getOccupiedSeats(journey, wagonNo) -> ['1A', '3B', ...]
+    createBooking({ journey, wagon, seat, passenger }) -> { reference, price }
   (from ve to istasyon numaralarıdır: 1 = Gaziantep ... 12 = Muğla)
 */
 
-// Sayfa http veya https ile açıldıysa sunucu, dosya olarak açıldıysa örnek veri kullanılır.
-const USE_SAMPLE_DATA =
-  !['http:', 'https:'].includes(location.protocol) ||
-  new URLSearchParams(location.search).has('sample');
+// Backend'in adresi. Backend başka bir portta çalışıyorsa sadece bu satırı değiştirin.
+const API_BASE = 'http://localhost:8000/api';
+
+const query = new URLSearchParams(location.search);
+const USE_SAMPLE_DATA = query.has('sample') ||
+  (!query.has('api') && !['http:', 'https:'].includes(location.protocol));
 
 /* ---------- 1. Sunucu modu ---------- */
 
 // Tek bir istek atar. Hata olursa kullanıcıya gösterilecek bir mesajla Error fırlatır.
-async function request(url, options) {
+async function request(path, options) {
   let response;
   try {
-    response = await fetch(url, options);
+    response = await fetch(API_BASE + path, options);
   } catch {
     throw new Error('Could not reach the server. Make sure the backend is running.');
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.error || 'Something went wrong. Please try again.');
+    // Hata biçimi: { "error": { "code": "SEAT_TAKEN", "message": "..." } }
+    const message = data.error && data.error.message ? data.error.message : data.error;
+    throw new Error(message || 'Something went wrong. Please try again.');
   }
   return data;
 }
 
+// "2026-12-20T08:00:00" -> "08:00"
+const timeOf = isoText => (isoText ? isoText.slice(11, 16) : null);
+
+// Koltuk numaralarından (ör. "5A") veritabanındaki seat_id'ye ulaşmak için bellekte tutulur.
+// Anahtar: "seferNo:vagonNo:koltuk"
+const seatIds = {};
+
 const serverApi = {
-  getStations() {
-    return request('/api/stations');
+  async getStations() {
+    const stations = await request('/stations');
+    return stations.map(station => ({ id: station.station_id, name: station.name }));
   },
 
-  searchJourneys(from, to, date) {
-    return request(`/api/journeys?from=${from}&to=${to}&date=${date}`);
-  },
+  async searchJourneys(from, to, date) {
+    const trips = await request(`/trips?from_station=${from}&to_station=${to}&date=${date}`);
 
-  async getOccupiedSeats(tripId, wagonNo, from, to) {
-    const data = await request(`/api/seats?tripId=${tripId}&wagon=${wagonNo}&from=${from}&to=${to}`);
-    return data.occupied;
-  },
+    return trips.map(trip => {
+      // classes: [{ class_name: 'Economy', price_tl: 240 }, ...] -> { Economy: 240 }
+      const prices = {};
+      trip.classes.forEach(item => { prices[item.class_name] = Number(item.price_tl); });
 
-  createBooking(booking) {
-    return request('/api/bookings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(booking)
+      return {
+        tripId: trip.trip_id,
+        fromStop: trip.from_stop,
+        toStop: trip.to_stop,
+        name: trip.train_name,
+        depart: timeOf(trip.departure_time),
+        arrive: timeOf(trip.arrival_time), // backend henüz göndermiyorsa null
+        nextDay: Boolean(trip.arrival_time) && trip.arrival_time.slice(0, 10) > trip.departure_time.slice(0, 10),
+        duration: null, // backend süre göndermiyor
+        distanceKm: trip.distance_km,
+        prices
+      };
     });
   },
 
+  async getOccupiedSeats(journey, wagonNo) {
+    const data = await request(
+      `/trips/${journey.tripId}/seats?from_stop=${journey.fromStop}&to_stop=${journey.toStop}`);
+
+    const occupied = [];
+    data.wagons.forEach(wagon => {
+      wagon.seats.forEach(seat => {
+        // Rezervasyon seat_id ile yapılacağı için hepsini hatırlıyoruz
+        seatIds[`${journey.tripId}:${wagon.wagon_number}:${seat.seat_number}`] = seat.seat_id;
+        if (wagon.wagon_number === wagonNo && seat.status === 'occupied') {
+          occupied.push(seat.seat_number);
+        }
+      });
+    });
+    return occupied;
+  },
+
+  async createBooking({ journey, wagon, seat, passenger }) {
+    const seatId = seatIds[`${journey.tripId}:${wagon.wagonNo}:${seat}`];
+    if (!seatId) throw new Error('Seat information is missing. Please select the seat again.');
+
+    const booking = await request('/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trip_id: journey.tripId,
+        seat_id: seatId,
+        from_stop: journey.fromStop,
+        to_stop: journey.toStop,
+        passenger_name: passenger.name,
+        // Fiyat bu arada değişmişse backend 409 PRICE_CHANGED döner
+        expected_price_tl: journey.prices[wagon.className]
+      })
+    });
+
+    return {
+      reference: `RAIL-${String(booking.booking_id).padStart(6, '0')}`,
+      price: Number(booking.price_tl)
+    };
+  },
+
   segmentNote(fromName, toName) {
-    return `Occupied seats are read from the database for the selected segment. A seat is blocked ` +
-      `only when an existing ticket overlaps ${fromName}–${toName}.`;
+    return `Occupied seats come from the backend for the selected segment. A seat is blocked ` +
+      `only when an existing booking overlaps ${fromName}–${toName}.`;
   }
 };
 
@@ -121,11 +187,14 @@ const sampleApi = {
 
       return {
         tripId: train.tripId,
+        fromStop: stopNumber(from, forward),
+        toStop: stopNumber(to, forward),
         name: `${train.code} · ${train.type}`,
         depart: clock(departMinutes),
         arrive: clock(arriveMinutes),
         nextDay: Math.floor(arriveMinutes / 1440) > Math.floor(departMinutes / 1440),
         duration: `${Math.floor(travelMinutes / 60)}h ${twoDigits(travelMinutes % 60)}m`,
+        distanceKm: distance,
         prices: {
           Economy: Math.round(economy * sampleClassMultiplier.Economy),
           Business: Math.round(economy * sampleClassMultiplier.Business)
@@ -135,26 +204,18 @@ const sampleApi = {
     return Promise.resolve(list);
   },
 
-  getOccupiedSeats(tripId, wagonNo, from, to) {
-    const forward = isForward(from, to);
-    const fromStop = stopNumber(from, forward);
-    const toStop = stopNumber(to, forward);
-
+  getOccupiedSeats(journey) {
     const occupied = Object.entries(sampleReserved)
-      .filter(([, [reservedFrom, reservedTo]]) => !(reservedTo <= fromStop || toStop <= reservedFrom))
+      .filter(([, [reservedFrom, reservedTo]]) =>
+        !(reservedTo <= journey.fromStop || journey.toStop <= reservedFrom))
       .map(([seat]) => seat);
     return Promise.resolve(occupied);
   },
 
-  createBooking(booking) {
-    const train = sampleTrains.find(item => item.tripId === booking.tripId);
-    const distance = Math.abs(sampleKm[booking.to - 1] - sampleKm[booking.from - 1]);
-    const className = booking.wagon === 1 ? 'Business' : 'Economy';
-    const price = (train.base + distance * train.perKm) * sampleClassMultiplier[className];
-
+  createBooking({ journey, wagon }) {
     return Promise.resolve({
       reference: `RAIL-${Math.random().toString(36).slice(2, 8).toUpperCase()}`,
-      price: Math.round(price)
+      price: journey.prices[wagon.className]
     });
   },
 
