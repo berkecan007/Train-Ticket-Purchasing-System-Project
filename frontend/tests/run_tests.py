@@ -108,6 +108,52 @@ with sync_playwright() as p:
  page.locator('#travelDate').fill(future_date); page.locator('#searchForm button[type=submit]').click(); page.wait_for_timeout(150)
  n=page.locator('.journey-card').count(); route=page.locator('#resultsRoute').inner_text()
  record('UI-17','Return direction with swap button','Gaziantep to Adana selected, swap clicked','Adana to Gaziantep search shows 3 journeys',f'{swapped}; {n} cards; {route}','PASS' if swapped==('4','1') and n==3 and route=='Adana → Gaziantep' else 'FAIL')
+# ---- Sunucu modu: docs/api.md biçiminde sahte (mock) cevaplarla deneme ----
+ import json as _json
+ sent={}
+ def mock_api(route):
+  req=route.request
+  cors={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,OPTIONS'}
+  if req.method=='OPTIONS':
+   return route.fulfill(status=204,headers=cors)
+  path=req.url.split('/api',1)[1].split('?')[0]
+  if path=='/stations':
+   body=[{'station_id':i+1,'name':n} for i,n in enumerate(['Gaziantep','İslahiye','Osmaniye','Adana','Tarsus','Mersin','Tece','Alanya','Antalya','Döşemealtı','Kaş','Muğla'])]
+  elif path=='/trips':
+   sent['trips_query']=req.url.split('?',1)[1]
+   body=[{'trip_id':12,'train_name':'Train 1','departure_time':future_date+'T08:00:00','arrival_time':None,'from_stop':1,'to_stop':4,'distance_km':220.0,'classes':[{'seat_class_id':1,'class_name':'Economy','price_tl':240.0,'available_seats':100}]}]
+  elif path=='/trips/12/seats':
+   sent['seats_query']=req.url.split('?',1)[1]
+   wagons=[]
+   for no,cls in [(1,'Business'),(2,'Economy'),(3,'Economy'),(4,'Economy')]:
+    letters='AB' if no==1 else 'ABCD'; rows=5 if no==1 else 10
+    seats=[{'seat_id':no*100+r*10+k,'seat_number':f'{r}{l}','status':'occupied' if (no==2 and r==1 and l=='A') else 'available'} for r in range(1,rows+1) for k,l in enumerate(letters)]
+    wagons.append({'wagon_id':no,'wagon_number':no,'seat_class_id':1,'class_name':cls,'seats':seats})
+   body={'trip_id':12,'from_stop':1,'to_stop':4,'wagons':wagons}
+  elif path=='/bookings':
+   sent['booking']=_json.loads(req.post_data)
+   return route.fulfill(status=201,headers=cors,content_type='application/json',body=_json.dumps({'booking_id':101,'price_tl':240.0,'status':'booked'}))
+  else:
+   return route.fulfill(status=404,headers=cors,content_type='application/json',body='{}')
+  route.fulfill(status=200,headers=cors,content_type='application/json',body=_json.dumps(body))
+ api_page=browser.new_page(viewport={'width':1440,'height':1000})
+ api_page.route('http://localhost:8000/api/**',mock_api)
+ api_page.goto((src/'index.html').resolve().as_uri()+'?api'); api_page.wait_for_timeout(400)
+ api_page.locator('#origin').select_option('1'); api_page.locator('#destination').select_option('4'); api_page.locator('#travelDate').fill(future_date)
+ api_page.locator('#searchForm button[type=submit]').click(); api_page.wait_for_timeout(300)
+ cards=api_page.locator('.journey-card').count(); card_text=api_page.locator('.journey-card').first.inner_text()
+ api_page.locator('[data-journey="0"]').click(); api_page.wait_for_timeout(100)
+ wagon_cards=api_page.locator('[data-wagon]').count()
+ api_page.locator('[data-wagon="1"]').click(); api_page.locator('#toSeats').click(); api_page.wait_for_timeout(300)
+ occupied_1a=api_page.locator('[data-seat="1A"]').is_disabled()
+ api_page.locator('[data-seat="5A"]').click(); api_page.locator('#toPassenger').click()
+ api_page.locator('#firstName').fill('Alex'); api_page.locator('#lastName').fill('Morgan'); api_page.locator('#email').fill('alex@example.com'); api_page.locator('#phone').fill('5551234567')
+ api_page.locator('#passengerForm button[type=submit]').click(); api_page.locator('#confirmBooking').click(); api_page.wait_for_timeout(300)
+ ref=api_page.locator('#bookingReference').inner_text()
+ b=sent.get('booking',{})
+ ok=cards==1 and wagon_cards==3 and occupied_1a and ref=='RAIL-000101' and 'Arrival time to be announced' in card_text and b=={'trip_id':12,'seat_id':250,'from_stop':1,'to_stop':4,'passenger_name':'Alex Morgan','expected_price_tl':240.0} and 'from_stop=1&to_stop=4' in sent.get('seats_query','') and sent.get('trips_query','')=='from_station=1&to_station=4&date='+future_date
+ record('UI-18','Server mode matches docs/api.md (mock responses)','Mock backend returns api.md-shaped JSON; Gaziantep to Adana; Economy 1; seat 5A','Correct requests sent; 1A disabled; reference RAIL-000101; arrival shown as not yet available',f'wagons={wagon_cards}; 1A disabled={occupied_1a}; ref={ref}; booking body={b}','PASS' if ok else 'FAIL')
+ api_page.close()
  browser.close()
 results.sort(key=lambda item:int(item['id'].split('-')[1]))
 (base/'test-results.json').write_text(json.dumps(results,indent=2),encoding='utf-8')
