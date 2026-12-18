@@ -1,14 +1,14 @@
-# Backend
+# Backend — Reservation Logic, Dynamic Pricing & Flask REST API
 
-Python service for fare quoting and seat reservation. Owner: Serkan Yılmaz.
+Owner: **Serkan Yılmaz (2024555455)** — CEN317 Engineering Design Project.
 
-## Planned layout
-- `app/reservation_pricing.py`: `quote_fare`, `reserve`, `segments_overlap`
-- `tests/`: pytest tests (pricing, overlap, concurrency)
+## Structure
+- `app/reservation_pricing.py`: Reservation business logic (`ReservationService`), half-open segment overlap control (`segments_overlap`), dynamic pricing layer aligned with PostgreSQL `price_quote` (`apply_dynamic_pricing`), and thread-safe in-memory repository mirror (`InMemoryTrainRepository`) of `train_db`.
+- `app/api.py`: Flask HTTP/JSON API aligned with `frontend/src/api.js` (`/api/health`, `/api/stations`, `/api/journeys`, `/api/seats`, `/api/quote`, `POST /api/bookings`, `GET /api/bookings/<id>`, `DELETE /api/bookings/<id>`).
+- `tests/test_reservation_pricing.py`: Automated `pytest` suite covering segment overlap, Gaziantep–Muğla distances, PostgreSQL `price_quote` parity, `f_time`/`f_dem`/clamp dynamic pricing, cancellation release, multi-threaded concurrency, and Flask API endpoints.
 
-## Database contract
-- Tables: `tickets` and `ticket_segments`. One ticket occupies one segment row per leg in `[from_stop_order, to_stop_order)`.
-- Stop order starts at 1.
-- Insert the ticket and its segments in the same transaction. The primary key `(trip_id, seat_id, segment_no)` rejects overlapping bookings.
-- Cancelling must also remove the segment rows so the seat is freed.
-- `price_quote(p_trip_id, p_seat_class_id, p_from_stop, p_to_stop)` is the existing SQL fare function.
+## Running Tests
+```bash
+cd backend
+pytest -v
+```

@@ -1,102 +1,123 @@
-# API contract (draft v0.1)
+# API Contract (v1.0 — Flask Implementation)
 
-REST/JSON interface between the frontend and the backend. The backend is the only component that talks to PostgreSQL. The final availability and price decision is always made by the backend.
+REST/JSON interface between the frontend (`frontend/src/api.js`) and the Flask backend (`backend/app/api.py`, owner: Serkan Yılmaz). The backend is the authoritative component for dynamic fare quoting, segment conflict validation, and reservation persistence.
 
 ## Conventions
-- Base URL: `http://localhost:8000/api` (configurable in the frontend)
-- JSON, UTF-8. Dates `YYYY-MM-DD`, timestamps ISO 8601.
-- `stop_order` is 1-based. A journey occupies the half-open interval `[from_stop, to_stop)`, i.e. the legs `from_stop … to_stop-1`. A passenger alighting at stop k and a passenger boarding at stop k do not conflict.
-- Money is `price_tl` (Turkish lira, 2 decimals). Only the backend calculates prices.
-- Error body:
+- **Framework:** Python Flask (`backend/app/api.py`)
+- **Base URL:** `http://localhost:8000/api` (configurable via `PORT` environment variable; CORS controlled by `CORS_ALLOW_ORIGIN`, defaulting to `*`)
+- **Format:** JSON, UTF-8. Dates `YYYY-MM-DD`, timestamps ISO 8601.
+- **Half-open intervals:** `stop_order` is 1-based (`1..12`). A journey occupies `[from_stop, to_stop)`, i.e., leg segments `from_stop … to_stop - 1`. Two bookings overlap iff `not (j1 <= i2 or j2 <= i1)`. A passenger alighting at stop `k` and another boarding at stop `k` do not conflict.
+- **Two-layer dynamic pricing:**
+  - Layer 1 (PostgreSQL `price_quote` parity): `F_db = round((base_fare + distance_km * price_per_km) * class_mult * occupancy_mult, 2)` using bottleneck class occupancy tiers `[0,50)→1.00`, `[50,75)→1.20`, `[75,90)→1.50`, `[90,101)→1.80`.
+  - Layer 2 (Backend extensions): `f_time = 1 + 0.40 * max(0, 1 - days/30)`, `f_dem = 1 + 0.30 * min(1, N_recent / max(1, N_baseline))`, bounded inside `[F_floor, 2.50 * F_floor]` where `F_floor = (base_fare + distance_km * price_per_km) * class_mult`.
+- **Error body:**
   ```json
-  { "error": { "code": "SEAT_TAKEN", "message": "Seat is no longer available for this journey." } }
+  {
+    "error": { "code": "SEAT_TAKEN", "message": "Seat 1A in wagon 2 is already occupied on segment 2 of trip 4." },
+    "code": "SEAT_TAKEN"
+  }
   ```
 
-| HTTP | code | Meaning |
+| HTTP | `code` | Meaning |
 |---|---|---|
-| 400 | `VALIDATION_ERROR` | Missing or invalid field |
-| 404 | `NOT_FOUND` | Trip, seat or booking does not exist |
-| 409 | `SEAT_TAKEN` | The seat overlaps an existing booking |
-| 409 | `PRICE_CHANGED` | `expected_price_tl` differs from the current price |
+| 400 | `VALIDATION_ERROR` | Missing or invalid parameter/body field |
+| 404 | `NOT_FOUND` | Trip, wagon, seat, or booking does not exist |
+| 409 | `SEAT_TAKEN` | Seat overlaps an existing active booking |
+| 409 | `PRICE_CHANGED` | `expected_price_tl` differs from the current fare (includes `current_price_tl`) |
 | 409 | `ALREADY_CANCELLED` | Booking was already cancelled |
-| 422 | `TRIP_DEPARTED` | The trip has already departed |
+| 422 | `TRIP_DEPARTED` | Trip has already departed |
 
-## Endpoints
+## Primary Endpoints (Consumed by `frontend/src/api.js`)
 
-### `GET /health`
-`200` `{ "status": "ok" }`
+### `GET /api/health`
+`200 OK`: `{ "status": "ok" }`
 
-### `GET /stations`
+### `GET /api/stations`
+Returns the 12 ordered corridor stations (Gaziantep → Muğla):
 ```json
-[ { "station_id": 1, "name": "Gaziantep" } ]
+[ { "id": 1, "station_id": 1, "name": "Gaziantep" } ]
 ```
 
-### `GET /trips?from_station=1&to_station=4&date=2026-12-20`
-Trips whose route visits `from_station` before `to_station`, departing on `date`.
+### `GET /api/trips?from_station=1&to_station=4&date=2026-12-20`
+Lists active trips operating in the requested direction (`Route 1` if `from_station < to_station`, `Route 2` if `from_station > to_station`) departing on `date`, with Economy and Business dynamic fares and non-overlapping available seat counts:
 ```json
 [
   {
-    "trip_id": 12,
-    "train_name": "Train 1",
+    "trip_id": 4,
+    "train_name": "F-101 · Fast",
     "departure_time": "2026-12-20T08:00:00",
-    "arrival_time": null,
+    "arrival_time": "2026-12-20T09:50:00",
     "from_stop": 1,
     "to_stop": 4,
-    "distance_km": 400.0,
+    "distance_km": 220.0,
     "classes": [
-      { "seat_class_id": 1, "class_name": "Economy", "price_tl": 840.00, "available_seats": 100 }
+      { "seat_class_id": 1, "class_name": "Economy", "price_tl": 480.0, "available_seats": 120 },
+      { "seat_class_id": 2, "class_name": "Business", "price_tl": 864.0, "available_seats": 10 }
     ]
   }
 ]
 ```
-`arrival_time` stays `null` until the schema stores stop times.
 
-### `GET /trips/{trip_id}/seats?from_stop=1&to_stop=4`
-Seat states for the requested interval. Informational only, it does not reserve anything.
+### `GET /api/trips/{trip_id}/seats?from_stop=1&to_stop=4`
+Informational wagon and seat map for `[from_stop, to_stop)`. Does not lock any seat:
 ```json
 {
-  "trip_id": 12, "from_stop": 1, "to_stop": 4,
+  "trip_id": 4, "from_stop": 1, "to_stop": 4,
   "wagons": [
     {
-      "wagon_id": 1, "wagon_number": 1, "seat_class_id": 2, "class_name": "Business",
-      "seats": [ { "seat_id": 1, "seat_number": "1A", "status": "available" } ]
+      "wagon_id": 13, "wagon_number": 1, "seat_class_id": 2, "class_name": "Business",
+      "seats": [ { "seat_id": 391, "seat_number": "1A", "status": "available" } ]
     }
   ]
 }
 ```
-`status` is `available` or `occupied`.
+`status` is `"available"` or `"occupied"`.
 
-### `POST /bookings`
-Request:
+### `POST /api/bookings`
+Request body:
 ```json
 {
-  "trip_id": 12, "seat_id": 57, "from_stop": 1, "to_stop": 4,
+  "trip_id": 4,
+  "seat_id": 401,
+  "from_stop": 1,
+  "to_stop": 4,
   "passenger_name": "Ada Lovelace",
-  "expected_price_tl": 840.00
+  "expected_price_tl": 480.0
 }
 ```
-`201` response:
+`201 Created`:
 ```json
 {
-  "booking_id": 101, "trip_id": 12, "seat_id": 57, "from_stop": 1, "to_stop": 4,
-  "passenger_name": "Ada Lovelace", "price_tl": 840.00,
-  "status": "booked", "created_at": "2026-12-16T15:00:00"
+  "booking_id": 1,
+  "reference": "RAIL-000001",
+  "trip_id": 4,
+  "seat_id": 401,
+  "from_stop": 1,
+  "to_stop": 4,
+  "segments": [1, 2, 3],
+  "passenger_name": "Ada Lovelace",
+  "price_tl": 480.0,
+  "status": "booked",
+  "created_at": "2026-12-18T19:30:00"
 }
 ```
-Server steps, in one transaction:
-1. Validate input, reject departed trips (`422`).
-2. Recompute the fare with `price_quote`. If `expected_price_tl` is given and differs, return `409 PRICE_CHANGED` with the current price.
-3. Insert the `tickets` row and one `ticket_segments` row per leg of `[from_stop, to_stop)`.
-4. A primary key violation on `(trip_id, seat_id, segment_no)` means an overlap: roll back and return `409 SEAT_TAKEN`.
+Server steps executed atomically:
+1. Validate fields and reject departed trips (`422 TRIP_DEPARTED`).
+2. Recompute authoritative dynamic fare; if `expected_price_tl` is provided and differs, return `409 PRICE_CHANGED` with `current_price_tl`.
+3. Acquire lock/transaction, re-verify segment overlap and composite `(trip_id, seat_id, segment_no)` uniqueness; on conflict, roll back and return `409 SEAT_TAKEN`.
+4. Commit the ticket and one segment record per leg in `[from_stop, to_stop)`.
 
-### `GET /bookings/{booking_id}`
-`200` same body as the `POST` response, or `404`.
+### `GET /api/bookings/{booking_id}`
+`200 OK` returns the stored booking record, or `404 NOT_FOUND`.
 
-### `DELETE /bookings/{booking_id}`
-Sets `status` to `cancelled` and deletes the booking's `ticket_segments` rows so the seat becomes free again. `200` returns the booking with `"status": "cancelled"`. `409 ALREADY_CANCELLED` if repeated.
+### `DELETE /api/bookings/{booking_id}`
+Atomically marks `status = "cancelled"` and deletes all segment rows so the physical seat becomes available again. Returns `200 OK` (`{ "booking_id": 1, "status": "cancelled", "released_segments": true }`), `404 NOT_FOUND`, or `409 ALREADY_CANCELLED`.
 
-## Open items
-- Email and phone are collected by the UI but the schema only stores `passenger_name`.
-- Fare formula: currently the SQL function `price_quote`. A single source of truth is still to be agreed.
-- Authentication and payment are out of scope.
-- CORS allowed origins are configured through an environment variable.
+## Additional Helper Endpoints
+- `GET /api/quote?tripId=4&seatClass=2&from=1&to=4`: Returns full two-layer pricing breakdown (`distanceKm`, `occupancyPct`, `occupancyMult`, `dbPriceTl`, `timeFactor`, `demandFactor`, `floorTl`, `capTl`, `price`).
+- `GET /api/journeys?from=1&to=4&date=2026-12-20` and `GET /api/seats?tripId=4&wagon=2&from=1&to=4`: Compact camelCase views for lightweight clients and unit tests.
+
+## Notes & Scope
+- `backend/app/reservation_pricing.py` currently uses `InMemoryTrainRepository` (mirroring `train_db` tables, seed data, and `(trip_id, seat_id, segment_no)` PK constraints) for fast offline verification via `pytest`. Wiring a live PostgreSQL `psycopg` adapter is the next integration step.
+- Email and phone are validated in the frontend UI; `tickets` currently stores `passenger_name`.
+- Authentication and payment processing are out of scope.
