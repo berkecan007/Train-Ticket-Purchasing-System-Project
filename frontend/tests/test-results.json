@@ -1,0 +1,138 @@
+[
+  {
+    "id": "UI-01",
+    "description": "Empty search form",
+    "precondition": "No station/date selected",
+    "expected": "Validation message; remain on search screen",
+    "actual": "Please select a departure station, arrival station and travel date.",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-02",
+    "description": "Identical origin and destination",
+    "precondition": "Both stations set to Gaziantep",
+    "expected": "Validation message; results not shown",
+    "actual": "Departure and arrival stations must be different.",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-03",
+    "description": "Successful journey search",
+    "precondition": "Gaziantep to Adana, valid date",
+    "expected": "Sample journeys displayed",
+    "actual": "3 journey cards",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-04",
+    "description": "Wagon selection",
+    "precondition": "Journey selected; choose Economy 1",
+    "expected": "Wagon selected and continue enabled",
+    "actual": "Economy 1 selected",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-05",
+    "description": "Attempt to select occupied seat",
+    "precondition": "Gaziantep\u2013Adana includes sample reservation interval 1A [1,4)",
+    "expected": "Seat 1A disabled",
+    "actual": "1A disabled=True",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-06",
+    "description": "Select available seat",
+    "precondition": "Seat 5A available",
+    "expected": "Seat 5A receives selected state",
+    "actual": "seat selected",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-07",
+    "description": "Deselect selected seat",
+    "precondition": "Seat 5A selected",
+    "expected": "Seat returns to available state",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-08",
+    "description": "Missing passenger information",
+    "precondition": "All passenger fields empty",
+    "expected": "Validation message; remain on passenger screen",
+    "actual": "Please complete all passenger fields.",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-09",
+    "description": "Booking summary accuracy",
+    "precondition": "Valid passenger and selected journey/wagon/seat",
+    "expected": "Summary displays all selected values",
+    "actual": "Journey details\nRoute\nGaziantep \u2192 Adana\nDate\n2027-01-15\nTrain\nF-101 \u00b7 Fast\nDeparture\n08:00\nArrival\n09:50\nDuration\n1h 50m\nPassenger & seat\nPassenger\nAlex Morgan\nEmail\nalex@example.com\nPhone\n+90 555 123 4567\nWagon\nEconomy 1\nSeat\n5A\nFare summary\nOne pas",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-10",
+    "description": "Demo confirmation",
+    "precondition": "Valid summary; user confirms",
+    "expected": "Local sample reference shown; no real booking",
+    "actual": "RAIL-TU6RN9",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-11",
+    "description": "Navigation between screens",
+    "precondition": "Confirmation displayed; start new search clicked",
+    "expected": "Return to search screen",
+    "actual": "True",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-12",
+    "description": "Segment-based availability demonstration",
+    "precondition": "Search Adana\u2013Tarsus; sample seat 1A has Gaziantep\u2013Adana interval [1,4)",
+    "expected": "Seat 1A available because intervals meet at boundary only",
+    "actual": "1A disabled=False",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-13",
+    "description": "Responsive layout behavior",
+    "precondition": "Viewport width 390px",
+    "expected": "No horizontal page overflow",
+    "actual": "horizontal overflow=False",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-14",
+    "description": "Business wagon seat count",
+    "precondition": "Business 1 selected",
+    "expected": "Display 10 seats (5 rows \u00d7 A-B)",
+    "actual": "10 seats rendered",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-15",
+    "description": "Past travel date",
+    "precondition": "Gaziantep to Adana, yesterday",
+    "expected": "Validation message; results not shown",
+    "actual": "The travel date cannot be in the past.",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-16",
+    "description": "Seat kept after going back",
+    "precondition": "Seat 5A selected; return from passenger screen",
+    "expected": "Seat 5A still selected",
+    "actual": "Seat 5A",
+    "status": "PASS"
+  },
+  {
+    "id": "UI-17",
+    "description": "Return direction with swap button",
+    "precondition": "Gaziantep to Adana selected, swap clicked",
+    "expected": "Adana to Gaziantep search shows 3 journeys",
+    "actual": "('4', '1'); 3 cards; Adana \u2192 Gaziantep",
+    "status": "PASS"
+  }
+]
