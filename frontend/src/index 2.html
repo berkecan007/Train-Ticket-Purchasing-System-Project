@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <meta content="Train ticket reservation frontend prototype for CEN317 Engineering Design." name="description">
+    <title>Railway — Train Ticket Reservation</title>
+    <link href="https://fonts.googleapis.com" rel="preconnect">
+    <link crossorigin href="https://fonts.gstatic.com" rel="preconnect">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script src="api.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a aria-label="Railway home" class="brand" href="#home"><span class="brand-mark">R</span><span>railway<span class="brand-dot">.</span></span></a>
+      <div class="header-note"><span class="live-dot"></span> CEN317 · ENGINEERING DESIGN PROTOTYPE</div>
+      <button class="text-button" id="restartTop" type="button">Start over ↗</button>
+    </header>
+    <main class="app-shell">
+      <section class="hero" id="home">
+        <div class="hero-copy">
+          <p class="eyebrow">YOUR JOURNEY, SIMPLIFIED</p>
+          <h1>Make room for<br><span>the journey.</span></h1>
+          <p class="hero-subtitle">Find your route, choose your seat, and get moving.</p>
+        </div>
+        <div class="route-art" aria-hidden="true">
+          <div class="route-sun"></div>
+          <div class="route-line"></div>
+          <span class="route-stop stop-one"></span>
+          <span class="route-stop stop-two"></span>
+          <span class="route-stop stop-three"></span>
+          <div class="route-train">▰</div>
+          <span class="route-label label-one">GAZİANTEP</span>
+          <span class="route-label label-two">ADANA</span>
+          <span class="route-label label-three">MUĞLA</span>
+        </div>
+      </section>
+      <nav class="stepper" aria-label="Reservation progress">
+        <div class="step active" data-step-indicator="search"><span>01</span><b>Search</b></div>
+        <i></i>
+        <div class="step" data-step-indicator="results"><span>02</span><b>Journey</b></div>
+        <i></i>
+        <div class="step" data-step-indicator="wagon"><span>03</span><b>Wagon</b></div>
+        <i></i>
+        <div class="step" data-step-indicator="seats"><span>04</span><b>Seat</b></div>
+        <i></i>
+        <div class="step" data-step-indicator="passenger"><span>05</span><b>Details</b></div>
+        <i></i>
+        <div class="step" data-step-indicator="summary"><span>06</span><b>Review</b></div>
+      </nav>
+
+      <!-- 1. Sefer arama -->
+      <section class="panel screen active" id="screen-search" aria-labelledby="search-title">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">01 / PLAN YOUR TRIP</p>
+            <h2 id="search-title">Where would you like to go?</h2>
+            <p class="muted">Choose your stations and travel date to explore available journeys.</p>
+          </div>
+          <span class="heading-icon">↗</span>
+        </div>
+        <form id="searchForm" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span>FROM</span>
+              <select id="origin" required>
+                <option value="">Select departure</option>
+              </select>
+            </label>
+            <div class="swap-wrap">
+              <button type="button" class="swap-button" id="swapStations" aria-label="Swap stations">⇄</button>
+            </div>
+            <label class="field">
+              <span>TO</span>
+              <select id="destination" required>
+                <option value="">Select arrival</option>
+              </select>
+            </label>
+            <label class="field date-field">
+              <span>TRAVEL DATE</span>
+              <input id="travelDate" required type="date">
+            </label>
+          </div>
+          <p class="form-error" id="searchError" role="alert"></p>
+          <div class="form-footer">
+            <p class="microcopy">12 stations · Gaziantep ⇄ Muğla route</p>
+            <button class="primary-button" type="submit">Search journeys <span>→</span></button>
+          </div>
+        </form>
+        <div class="notice">
+          <span>ⓘ</span>
+          <p><b>Prototype notice</b> — Prototype for CEN317. When the backend is not running, the site uses built-in sample data.</p>
+        </div>
+      </section>
+
+      <!-- 2. Sefer listesi -->
+      <section class="panel screen" id="screen-results" aria-labelledby="results-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">02 / AVAILABLE JOURNEYS</p>
+            <h2 id="results-title">Choose your train</h2>
+            <p class="muted" id="resultsRoute"></p>
+          </div>
+          <button class="back-button" data-go="search" type="button">← Edit search</button>
+        </div>
+        <div class="results-meta"><span id="resultsDate"></span><span class="sample-pill">SAMPLE SCHEDULE</span></div>
+        <div class="journey-list" id="journeyList"></div>
+      </section>
+
+      <!-- 3. Vagon seçimi -->
+      <section class="panel screen" id="screen-wagon" aria-labelledby="wagon-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">03 / CHOOSE YOUR CLASS</p>
+            <h2 id="wagon-title">Select a wagon</h2>
+            <p class="muted">Choose the travel class that suits you.</p>
+          </div>
+          <button class="back-button" data-go="results" type="button">← Journeys</button>
+        </div>
+        <div class="wagon-grid" id="wagonList"></div>
+        <div class="form-footer">
+          <p class="microcopy">Select one wagon to continue.</p>
+          <button class="primary-button" disabled id="toSeats" type="button">Choose a seat <span>→</span></button>
+        </div>
+      </section>
+
+      <!-- 4. Koltuk seçimi -->
+      <section class="panel screen" id="screen-seats" aria-labelledby="seats-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">04 / YOUR SEAT</p>
+            <h2 id="seats-title">Pick your place</h2>
+            <p class="muted" id="seatRoute"></p>
+          </div>
+          <button class="back-button" data-go="wagon" type="button">← Wagons</button>
+        </div>
+        <div class="seat-layout-wrap">
+          <div class="seat-coach">
+            <div class="coach-front"><span>◉</span><b>FRONT OF TRAIN</b><span>◉</span></div>
+            <div aria-label="Interactive seat map" class="seat-grid" id="seatGrid"></div>
+            <div class="coach-back">REAR OF WAGON</div>
+          </div>
+          <aside class="seat-aside">
+            <div class="legend">
+              <div><span class="legend-seat available"></span> Available</div>
+              <div><span class="legend-seat occupied"></span> Occupied</div>
+              <div><span class="legend-seat selected"></span> Selected</div>
+            </div>
+            <div class="selected-card">
+              <p class="eyebrow">YOUR SELECTION</p>
+              <h3 id="selectedSeatLabel">No seat selected</h3>
+              <p class="muted" id="seatFareLabel">Select an available seat to continue.</p>
+              <button class="primary-button full" disabled id="toPassenger" type="button">Continue <span>→</span></button>
+            </div>
+          </aside>
+        </div>
+        <div class="segment-demo">
+          <div class="demo-icon">↔</div>
+          <div>
+            <b>Segment availability demonstration</b>
+            <p id="segmentExplanation">Seat availability is evaluated for the selected station interval in this frontend simulation.</p>
+          </div>
+          <span class="demo-tag">SIMULATED DATA</span>
+        </div>
+      </section>
+
+      <!-- 5. Yolcu bilgileri -->
+      <section class="panel screen" id="screen-passenger" aria-labelledby="passenger-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">05 / PASSENGER DETAILS</p>
+            <h2 id="passenger-title">Who is travelling?</h2>
+            <p class="muted">Enter the passenger details for this sample booking.</p>
+          </div>
+          <button class="back-button" data-go="seats" type="button">← Seat map</button>
+        </div>
+        <form id="passengerForm" novalidate>
+          <div class="form-grid passenger-grid">
+            <label class="field">
+              <span>FIRST NAME</span>
+              <input autocomplete="given-name" id="firstName" placeholder="e.g. Alex" required type="text">
+            </label>
+            <label class="field">
+              <span>LAST NAME</span>
+              <input autocomplete="family-name" id="lastName" placeholder="e.g. Morgan" required type="text">
+            </label>
+            <label class="field">
+              <span>EMAIL ADDRESS</span>
+              <input autocomplete="email" id="email" placeholder="alex@example.com" required type="email">
+            </label>
+            <label class="field">
+              <span>PHONE NUMBER</span>
+              <input autocomplete="tel" id="phone" placeholder="+90 5xx xxx xx xx" required type="tel">
+            </label>
+          </div>
+          <p class="form-error" id="passengerError" role="alert"></p>
+          <div class="form-footer">
+            <p class="microcopy">No payment will be collected. Your name is stored with the ticket.</p>
+            <button class="primary-button" type="submit">Review booking <span>→</span></button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 6. Özet -->
+      <section class="panel screen" id="screen-summary" aria-labelledby="summary-title" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">06 / FINAL REVIEW</p>
+            <h2 id="summary-title">Review your journey</h2>
+            <p class="muted">Check the details below before creating a sample confirmation.</p>
+          </div>
+          <button class="back-button" data-go="passenger" type="button">← Passenger</button>
+        </div>
+        <div class="summary-content" id="summaryContent"></div>
+        <div class="notice warning">
+          <span>!</span>
+          <p><b>Demo reservation only</b> — Continuing generates a local reference number. It does not create a database booking, issue a real ticket, or process a payment.</p>
+        </div>
+        <div class="form-footer">
+          <span></span>
+          <button class="primary-button" id="confirmBooking" type="button">Confirm demo booking <span>→</span></button>
+        </div>
+      </section>
+
+      <!-- 7. Onay -->
+      <section class="panel confirmation-screen" id="screen-confirmation" hidden aria-labelledby="confirmation-title">
+        <div class="success-mark">✓</div>
+        <p class="eyebrow">DEMO BOOKING CREATED</p>
+        <h2 id="confirmation-title">Your journey is<br><span>all mapped out.</span></h2>
+        <p class="muted">This is a frontend-only confirmation. No real ticket has been issued.</p>
+        <div class="reference-card">
+          <span>DEMO REFERENCE</span>
+          <strong id="bookingReference">RAIL-000000</strong>
+          <button class="copy-button" id="copyReference" type="button">Copy</button>
+        </div>
+        <div class="confirmation-details" id="confirmationDetails"></div>
+        <button class="primary-button" id="newSearch" type="button">Start a new search <span>↗</span></button>
+      </section>
+      <footer class="site-footer"><span>RAILWAY / CEN317 ENGINEERING DESIGN</span><span>FRONTEND PROTOTYPE · CEN317</span></footer>
+    </main>
+    <div aria-live="polite" class="toast" id="toast" role="status"></div>
+  </body>
+</html>
