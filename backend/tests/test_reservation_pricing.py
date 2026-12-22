@@ -349,7 +349,7 @@ class TestFlaskApiContract:
         return app.test_client()
 
     def test_health_and_stations(self, client):
-        assert client.get("/api/health").get_json() == {"status": "ok"}
+        assert client.get("/api/health").get_json() == {"status": "ok", "storage": "in_memory"}
         resp = client.get("/api/stations")
         assert resp.status_code == 200
         stations = resp.get_json()
@@ -523,5 +523,57 @@ class TestFlaskApiContract:
         map_adj = client.get(f"/api/trips/{t0['trip_id']}/seats?from_stop=4&to_stop=6").get_json()
         w2_adj = next(w for w in map_adj["wagons"] if w["wagon_number"] == 2)
         assert next(s for s in w2_adj["seats"] if s["seat_number"] == "1A")["status"] == "available"
+
+    def test_cors_preflight_and_full_demo_walkthrough(self, client, tmp_path):
+        # 1. Explicit OPTIONS preflight returns 204 with CORS headers
+        r_opt = client.options("/api/bookings")
+        assert r_opt.status_code == 204
+        assert r_opt.headers.get("Access-Control-Allow-Origin") == "*"
+        assert "POST" in (r_opt.headers.get("Access-Control-Allow-Methods") or "")
+
+        # 2. Full demo walkthrough: book [1,4), block [2,5), reuse [4,6), cancel & rebook [1,4)
+        trips = client.get("/api/trips?from_station=1&to_station=4&date=2026-12-20").get_json()
+        tid = trips[0]["trip_id"]
+        seat_map = client.get(f"/api/trips/{tid}/seats?from_stop=1&to_stop=4").get_json()
+        w2 = next(w for w in seat_map["wagons"] if w["wagon_number"] == 2)
+        seat_id = next(s["seat_id"] for s in w2["seats"] if s["seat_number"] == "3A")
+
+        b1 = client.post("/api/bookings", json={
+            "trip_id": tid, "seat_id": seat_id, "from_stop": 1, "to_stop": 4,
+            "passenger_name": "Demo User 1", "expected_price_tl": 480.0,
+        })
+        assert b1.status_code == 201
+        b1_id = b1.get_json()["booking_id"]
+
+        b_conflict = client.post("/api/bookings", json={
+            "trip_id": tid, "seat_id": seat_id, "from_stop": 2, "to_stop": 5,
+            "passenger_name": "Demo Overlap",
+        })
+        assert b_conflict.status_code == 409
+        assert b_conflict.get_json()["error"]["code"] == "SEAT_TAKEN"
+
+        b2 = client.post("/api/bookings", json={
+            "trip_id": tid, "seat_id": seat_id, "from_stop": 4, "to_stop": 6,
+            "passenger_name": "Demo Boundary Reuse",
+        })
+        assert b2.status_code == 201
+
+        assert client.delete(f"/api/bookings/{b1_id}").status_code == 200
+        b3 = client.post("/api/bookings", json={
+            "trip_id": tid, "seat_id": seat_id, "from_stop": 1, "to_stop": 4,
+            "passenger_name": "Demo Rebook After Cancel",
+        })
+        assert b3.status_code == 201
+
+        # 3. Static frontend serving from Flask root
+        (tmp_path / "index.html").write_text("<html><body>Train Demo</body></html>", encoding="utf-8")
+        (tmp_path / "app.js").write_text("console.log('ok');", encoding="utf-8")
+        fe_app = create_app(frontend_dir=str(tmp_path))
+        fe_client = fe_app.test_client()
+        r_idx = fe_client.get("/")
+        assert r_idx.status_code == 200
+        assert b"Train Demo" in r_idx.data
+        assert fe_client.get("/app.js").status_code == 200
+
 
 
