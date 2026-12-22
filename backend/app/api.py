@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Callable, Optional
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 
+from .postgres_repo import PostgresTrainRepository
 from .reservation_pricing import (
     InMemoryTrainRepository,
     PriceChangedError,
@@ -57,15 +59,32 @@ def _validate_date(date_str: str) -> str:
     return cleaned
 
 
+def _build_default_service() -> ReservationService:
+    dsn = (os.environ.get("DATABASE_URL") or "").strip()
+    if dsn:
+        return ReservationService(PostgresTrainRepository(dsn))
+    return ReservationService(InMemoryTrainRepository())
+
+
 def create_app(
     service: Optional[ReservationService] = None,
     clock: Optional[Callable[[], datetime]] = None,
+    frontend_dir: Optional[str] = None,
 ) -> Flask:
     """Create and configure the Flask application instance."""
     app = Flask(__name__)
-    svc = service or ReservationService(InMemoryTrainRepository())
+    svc = service or _build_default_service()
     now_fn = clock or datetime.now
     cors_origin = os.environ.get("CORS_ALLOW_ORIGIN", "*")
+
+    default_fe = Path(__file__).resolve().parents[2] / "frontend" / "src"
+    static_fe_dir = Path(frontend_dir) if frontend_dir else default_fe
+
+    @app.before_request
+    def handle_cors_preflight():
+        if request.method == "OPTIONS":
+            return Response(status=204)
+        return None
 
     @app.after_request
     def add_cors_headers(response):
@@ -84,9 +103,28 @@ def create_app(
             payload["currentPrice"] = err.current_price_tl
         return jsonify(payload), err.http_status
 
+    @app.get("/")
+    def serve_frontend_index():
+        if static_fe_dir.is_dir() and (static_fe_dir / "index.html").is_file():
+            return send_from_directory(str(static_fe_dir), "index.html")
+        return jsonify({
+            "service": "Train Ticket Purchasing System API",
+            "health": "/api/health",
+        }), 200
+
+    @app.get("/<path:filename>")
+    def serve_frontend_asset(filename: str):
+        if filename.startswith("api/"):
+            return jsonify({"error": {"code": "NOT_FOUND", "message": "Endpoint not found."}}), 404
+        candidate = static_fe_dir / filename
+        if static_fe_dir.is_dir() and candidate.is_file():
+            return send_from_directory(str(static_fe_dir), filename)
+        return jsonify({"error": {"code": "NOT_FOUND", "message": f"Asset not found: {filename}"}}), 404
+
     @app.get("/api/health")
     def health():
-        return jsonify({"status": "ok"}), 200
+        storage = getattr(svc.repo, "storage_name", "in_memory")
+        return jsonify({"status": "ok", "storage": storage}), 200
 
     @app.get("/api/stations")
     def stations():
@@ -373,4 +411,6 @@ app = create_app()
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8000"))
+    storage_mode = "postgresql" if os.environ.get("DATABASE_URL") else "in_memory"
+    print(f"Starting Train Ticket API on http://localhost:{port} (storage={storage_mode})")
     app.run(host="127.0.0.1", port=port, debug=True)

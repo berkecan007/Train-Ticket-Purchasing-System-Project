@@ -407,7 +407,13 @@ class InMemoryTrainRepository:
     set so concurrent overlapping reservations behave identically to PostgreSQL.
     """
 
-    def __init__(self, base_date: Optional[datetime] = None) -> None:
+    storage_name: str = "in_memory"
+
+    def __init__(
+        self,
+        base_date: Optional[datetime] = None,
+        num_days: int = 14,
+    ) -> None:
         self._lock = Lock()
         self._next_ticket_id = 1
         self.train_types: Dict[int, TrainType] = {
@@ -426,10 +432,11 @@ class InMemoryTrainRepository:
         self._seat_key_by_id: Dict[int, Tuple[int, int, str]] = {}
         # Composite PK mirror: (trip_id, wagon_no, seat_label, segment_no) -> ticket_id
         self._ticket_segments: Dict[Tuple[int, int, str, int], int] = {}
-        self._seed_fleet_and_trips(base_date or datetime(2026, 12, 19, 0, 0, 0))
+        start = base_date or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        self._seed_fleet_and_trips(start, num_days=num_days)
 
-    def _seed_fleet_and_trips(self, start_date: datetime) -> None:
-        """Seed 8 trains, 32 wagons (1,040 seats), and 56 trips over 7 days."""
+    def _seed_fleet_and_trips(self, start_date: datetime, num_days: int = 14) -> None:
+        """Seed 8 trains, 32 wagons (1,040 seats), and daily trips over num_days."""
         fleet_spec = [
             # (train_id, code, train_type_id, route_id, depart_hour)
             (1, "F-202", 1, 2, 16),
@@ -473,7 +480,7 @@ class InMemoryTrainRepository:
                 wagon_id += 1
 
         trip_id = 1
-        for day_offset in range(7):
+        for day_offset in range(num_days):
             day = start_date + timedelta(days=day_offset)
             for train_id, code, type_id, route_id, depart_hour in fleet_spec:
                 self.trips[trip_id] = Trip(
@@ -725,8 +732,20 @@ class ReservationService:
         current_time = now or datetime.now()
         trip = self.repo.get_trip(trip_id)
         seat_class = self.repo.get_seat_class(seat_class_id)
-        distance_km = route_distance_km(trip.route_id, from_stop, to_stop)
-        occ_pct = self.repo.class_occupancy_pct(trip_id, seat_class_id, from_stop, to_stop)
+
+        db_quote_fn = getattr(self.repo, "get_db_price_quote", None)
+        if callable(db_quote_fn):
+            # Delegate Layer 1 directly to PostgreSQL public.price_quote()
+            db_q = db_quote_fn(trip_id, seat_class_id, from_stop, to_stop)
+            distance_km = db_q["distance_km"]
+            base_fare_tl = db_q["base_fare_tl"]
+            per_km_tl = db_q["per_km_tl"]
+            occ_pct = db_q["occupancy_pct"]
+        else:
+            distance_km = route_distance_km(trip.route_id, from_stop, to_stop)
+            base_fare_tl = trip.train_type.base_fare
+            per_km_tl = trip.train_type.price_per_km
+            occ_pct = self.repo.class_occupancy_pct(trip_id, seat_class_id, from_stop, to_stop)
 
         return apply_dynamic_pricing(
             trip_id=trip_id,
@@ -734,8 +753,8 @@ class ReservationService:
             from_stop=from_stop,
             to_stop=to_stop,
             distance_km=distance_km,
-            base_fare_tl=trip.train_type.base_fare,
-            per_km_tl=trip.train_type.price_per_km,
+            base_fare_tl=base_fare_tl,
+            per_km_tl=per_km_tl,
             occupancy_pct=occ_pct,
             departure_time=trip.departure_time,
             now=current_time,
