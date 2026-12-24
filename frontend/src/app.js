@@ -409,10 +409,16 @@ async function confirmBooking() {
     state.reference = result.reference;
     state.price = result.price; // kesin fiyatı sunucu söyler
   } catch (error) {
-    // Örneğin koltuk bu arada başkası tarafından alındıysa
     toast(error.message);
-    state.seat = null;
     $('confirmBooking').disabled = false;
+
+    if (error.code === 'PRICE_CHANGED') {
+      await searchJourneys();
+      return;
+    }
+
+    // Örneğin koltuk bu arada başkası tarafından alındıysa
+    state.seat = null;
     showScreen('seats');
     return;
   }

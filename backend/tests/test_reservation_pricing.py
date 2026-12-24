@@ -366,7 +366,7 @@ class TestFlaskApiContract:
         assert r_search.status_code == 200
         journeys = r_search.get_json()
         assert len(journeys) == 4  # 2 Fast + 2 Normal forward trips
-        first = journeys[0]
+        first = next(j for j in journeys if j["name"] == "F-101 · Fast")
         assert first["name"] == "F-101 · Fast"
         assert first["prices"] == {"Economy": 480.0, "Business": 864.0}
         trip_id = first["tripId"]
@@ -408,7 +408,10 @@ class TestFlaskApiContract:
         assert "2A" not in r_seats_adj.get_json()["occupied"]
 
         # 6. Cancel booking releases segments
-        r_del = client.delete(f"/api/bookings/{created['ticketId']}")
+        r_del = client.delete(
+            f"/api/bookings/{created['ticketId']}",
+            headers={"X-Booking-Token": created["booking_token"]},
+        )
         assert r_del.status_code == 200
         assert r_del.get_json()["releasedSegments"] is True
 
@@ -445,9 +448,12 @@ class TestFlaskApiContract:
             "passenger": {"name": "Caner Ozturk"}, "expectedPrice": 480.0,
         })
         assert r_ok.status_code == 201
-        tid = r_ok.get_json()["ticketId"]
-        assert client.delete(f"/api/bookings/{tid}").status_code == 200
-        r_twice = client.delete(f"/api/bookings/{tid}")
+        booking = r_ok.get_json()
+        tid = booking["ticketId"]
+        headers = {"X-Booking-Token": booking["booking_token"]}
+        assert client.delete(f"/api/bookings/{tid}", headers=headers).status_code == 200
+        assert client.delete(f"/api/bookings/{tid}", headers=headers).status_code == 409
+        r_twice = client.delete(f"/api/bookings/{tid}", headers=headers)
         assert r_twice.status_code == 409
         assert r_twice.get_json()["code"] == "ALREADY_CANCELLED"
 
@@ -460,11 +466,12 @@ class TestFlaskApiContract:
         assert r_rev.status_code == 200
         journeys = r_rev.get_json()
         assert len(journeys) == 4
-        assert journeys[0]["distanceKm"] == 955.0
-        assert journeys[0]["fromStop"] == 1
-        assert journeys[0]["toStop"] == 9
+        fast = next(j for j in journeys if j["name"] == "F-201 · Fast")
+        assert fast["distanceKm"] == 955.0
+        assert fast["fromStop"] == 1
+        assert fast["toStop"] == 9
         # Fast train F-201: 40 + 955 * 2 = 1950 TL Economy
-        assert journeys[0]["prices"]["Economy"] == 1950.0
+        assert fast["prices"]["Economy"] == 1950.0
 
     def test_docs_api_and_frontend_v2_seat_id_contract(self, client):
         # Exercises the exact endpoints consumed by frontend/src/api.js (v2)
@@ -473,7 +480,7 @@ class TestFlaskApiContract:
         assert r_trips.headers.get("Access-Control-Allow-Origin") == "*"
         trips = r_trips.get_json()
         assert len(trips) == 4
-        t0 = trips[0]
+        t0 = next(t for t in trips if t["train_name"] == "F-101 · Fast")
         assert t0["from_stop"] == 1 and t0["to_stop"] == 4
         assert t0["distance_km"] == 220.0
         econ_cls = next(c for c in t0["classes"] if c["class_name"] == "Economy")
