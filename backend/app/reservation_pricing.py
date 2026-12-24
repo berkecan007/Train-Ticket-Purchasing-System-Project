@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Lock
+import secrets
 from typing import Dict, Iterable, List, Optional, Protocol, Sequence, Set, Tuple
 
 
@@ -205,7 +206,7 @@ class Ticket:
     price_tl: float
     status: str = "booked"  # 'booked' | 'cancelled'
     created_at: datetime = field(default_factory=datetime.now)
-
+    booking_token: Optional[str] = None
 
 # ---------------------------------------------------------------------------
 # Core pure functions: interval geometry, validation, and pricing math
@@ -429,7 +430,7 @@ class InMemoryTrainRepository:
         self._seed_fleet_and_trips(base_date or datetime(2026, 12, 19, 0, 0, 0))
 
     def _seed_fleet_and_trips(self, start_date: datetime) -> None:
-        """Seed 8 trains, 32 wagons (1,040 seats), and 56 trips over 7 days."""
+        """Seed 8 trains, 32 wagons (1,040 seats), and 56 trips matching train_db dump."""
         fleet_spec = [
             # (train_id, code, train_type_id, route_id, depart_hour)
             (1, "F-202", 1, 2, 16),
@@ -437,41 +438,47 @@ class InMemoryTrainRepository:
             (3, "F-102", 1, 1, 16),
             (4, "F-101", 1, 1, 8),
             (5, "N-204", 2, 2, 19),
-            (6, "N-203", 2, 2, 9),
+            (6, "N-203", 2, 2, 7),
             (7, "N-104", 2, 1, 19),
-            (8, "N-103", 2, 1, 9),
+            (8, "N-103", 2, 1, 7),
         ]
+
+        # 1) Wagons: per train, wagon_no 4, 3, 2 (Economy) then 1 (Business)
         wagon_id = 1
-        seat_id = 1
         for train_id, _, _, _, _ in fleet_spec:
-            # Wagon 1: Business (5 rows x A-B = 10 seats)
-            w_bus = Wagon(
+            for w_no in (4, 3, 2):
+                self.wagons[(train_id, w_no)] = Wagon(
+                    wagon_id=wagon_id, train_id=train_id, wagon_no=w_no,
+                    seat_class_id=1, rows=10, cols=("A", "B", "C", "D"),
+                )
+                wagon_id += 1
+            self.wagons[(train_id, 1)] = Wagon(
                 wagon_id=wagon_id, train_id=train_id, wagon_no=1,
                 seat_class_id=2, rows=5, cols=("A", "B"),
             )
-            self.wagons[(train_id, 1)] = w_bus
-            for r in range(1, w_bus.rows + 1):
-                for c in w_bus.cols:
+            wagon_id += 1
+
+        # 2) Business seats (seat_id 1..80): row -> train -> col
+        seat_id = 1
+        for r in range(1, 6):
+            for train_id, _, _, _, _ in fleet_spec:
+                for c in ("A", "B"):
                     label = f"{r}{c}"
                     self._seat_id_by_key[(train_id, 1, label)] = seat_id
                     self._seat_key_by_id[seat_id] = (train_id, 1, label)
                     seat_id += 1
-            wagon_id += 1
-            # Wagons 2..4: Economy (10 rows x A-D = 40 seats each)
-            for w_no in (2, 3, 4):
-                w_eco = Wagon(
-                    wagon_id=wagon_id, train_id=train_id, wagon_no=w_no,
-                    seat_class_id=1, rows=10, cols=("A", "B", "C", "D"),
-                )
-                self.wagons[(train_id, w_no)] = w_eco
-                for r in range(1, w_eco.rows + 1):
-                    for c in w_eco.cols:
+
+        # 3) Economy seats (seat_id 81..1040): row -> col -> train -> wagon_no (4, 3, 2)
+        for r in range(1, 11):
+            for c in ("A", "B", "C", "D"):
+                for train_id, _, _, _, _ in fleet_spec:
+                    for w_no in (4, 3, 2):
                         label = f"{r}{c}"
                         self._seat_id_by_key[(train_id, w_no, label)] = seat_id
                         self._seat_key_by_id[seat_id] = (train_id, w_no, label)
                         seat_id += 1
-                wagon_id += 1
 
+        # 4) Trips: 7 days x 8 trains = 56 trips
         trip_id = 1
         for day_offset in range(7):
             day = start_date + timedelta(days=day_offset)
@@ -670,6 +677,7 @@ class InMemoryTrainRepository:
                 price_tl=price_tl,
                 status="booked",
                 created_at=created_at,
+                booking_token=secrets.token_urlsafe(24),
             )
             self.tickets[ticket_id] = ticket
             for seg_no in segs:
@@ -788,6 +796,62 @@ class ReservationService:
             })
         return results
 
+    def search_trips(
+        self,
+        from_station_id: int,
+        to_station_id: int,
+        travel_date: str,
+        now: Optional[datetime] = None,
+    ) -> List[Dict[str, object]]:
+        """Search trips matching docs/api.md contract with class prices and availability."""
+        current_time = now or datetime.now()
+        route_id, from_stop, to_stop = resolve_route_and_stops(from_station_id, to_station_id)
+        distance_km = route_distance_km(route_id, from_stop, to_stop)
+        km_to_origin = route_distance_km(route_id, 1, from_stop) if from_stop > 1 else 0.0
+        matching_trips = self.repo.list_trips(route_id, travel_date)
+
+        results: List[Dict[str, object]] = []
+        for trip in matching_trips:
+            if current_time >= trip.departure_time:
+                continue
+            offset_min = round((km_to_origin / trip.train_type.avg_speed_kmh) * 60)
+            travel_min = round((distance_km / trip.train_type.avg_speed_kmh) * 60)
+            depart_dt = trip.departure_time + timedelta(minutes=offset_min)
+            arrive_dt = depart_dt + timedelta(minutes=travel_min)
+            demand_history = (
+                self.repo.get_demand_history(trip.trip_id)
+                if hasattr(self.repo, "get_demand_history")
+                else None
+            )
+
+            classes = []
+            for sc_id in (1, 2):
+                q = self.quote_fare(
+                    trip.trip_id, sc_id, from_stop, to_stop,
+                    now=current_time, demand_history=demand_history,
+                )
+                avail = self.repo.count_available_seats_for_class(
+                    trip.trip_id, sc_id, from_stop, to_stop
+                )
+                classes.append({
+                    "seat_class_id": sc_id,
+                    "class_name": q.seat_class_name,
+                    "price_tl": q.final_price_tl,
+                    "available_seats": avail,
+                })
+
+            results.append({
+                "trip_id": trip.trip_id,
+                "train_name": f"{trip.train_code} · {trip.train_type.name}",
+                "departure_time": depart_dt.isoformat(timespec="seconds"),
+                "arrival_time": arrive_dt.isoformat(timespec="seconds"),
+                "from_stop": from_stop,
+                "to_stop": to_stop,
+                "distance_km": distance_km,
+                "classes": classes,
+            })
+        return results
+
     def get_occupied_seats(
         self, trip_id: int, wagon_no: int, from_station_id: int, to_station_id: int
     ) -> List[str]:
@@ -848,6 +912,89 @@ class ReservationService:
             to_stop=to_stop,
             passenger_name=passenger_name,
             price_tl=quote.final_price_tl,
+            created_at=current_time,
+        )
+    def reserve_by_seat_id(
+        self,
+        *,
+        trip_id: int,
+        seat_id: int,
+        from_stop: int,
+        to_stop: int,
+        passenger_name: str,
+        now: Optional[datetime] = None,
+        expected_price_tl: Optional[float] = None,
+    ) -> Ticket:
+        """Validate, quote inside lock when supported, and commit a booking by seat_id."""
+        validate_stop_interval(from_stop, to_stop)
+        cleaned_name = (passenger_name or "").strip()
+        if not cleaned_name:
+            raise ValidationError("Passenger name is required.")
+
+        current_time = now or datetime.now()
+        trip = self.repo.get_trip(trip_id)
+        if current_time >= trip.departure_time:
+            raise TripDepartedError("Cannot book a seat on a trip that has already departed.")
+
+        seat_train_id, wagon_no, seat_label = self.repo.resolve_seat_by_id(seat_id)
+        if seat_train_id != trip.train_id:
+            raise ValidationError(f"Seat {seat_id} does not belong to trip {trip_id}.")
+
+        wagon = self.repo.get_wagon(trip.train_id, wagon_no)
+        seat_class = self.repo.get_seat_class(wagon.seat_class_id)
+        distance_km = route_distance_km(trip.route_id, from_stop, to_stop)
+        demand_history = (
+            self.repo.get_demand_history(trip_id)
+            if hasattr(self.repo, "get_demand_history")
+            else None
+        )
+
+        def _compute_price(occ_pct: float) -> float:
+            q = apply_dynamic_pricing(
+                trip_id=trip_id,
+                seat_class=seat_class,
+                from_stop=from_stop,
+                to_stop=to_stop,
+                distance_km=distance_km,
+                base_fare_tl=trip.train_type.base_fare,
+                per_km_tl=trip.train_type.price_per_km,
+                occupancy_pct=occ_pct,
+                departure_time=trip.departure_time,
+                now=current_time,
+                demand_history=demand_history,
+                enable_time_factor=self.enable_time_factor,
+                enable_demand_factor=self.enable_demand_factor,
+            )
+            if expected_price_tl is not None and round(expected_price_tl, 2) != q.final_price_tl:
+                raise PriceChangedError(
+                    f"Fare changed from {expected_price_tl:.2f} TL to {q.final_price_tl:.2f} TL.",
+                    current_price_tl=q.final_price_tl,
+                )
+            return q.final_price_tl
+
+        if hasattr(self.repo, "insert_ticket_locked"):
+            return self.repo.insert_ticket_locked(
+                trip_id=trip_id,
+                wagon_no=wagon_no,
+                seat_label=seat_label,
+                seat_class_id=wagon.seat_class_id,
+                from_stop=from_stop,
+                to_stop=to_stop,
+                passenger_name=cleaned_name,
+                price_fn=_compute_price,
+                created_at=current_time,
+            )
+
+        occ = self.repo.class_occupancy_pct(trip_id, wagon.seat_class_id, from_stop, to_stop)
+        return self.repo.insert_ticket_atomic(
+            trip_id=trip_id,
+            wagon_no=wagon_no,
+            seat_label=seat_label,
+            seat_class_id=wagon.seat_class_id,
+            from_stop=from_stop,
+            to_stop=to_stop,
+            passenger_name=cleaned_name,
+            price_tl=_compute_price(occ),
             created_at=current_time,
         )
 

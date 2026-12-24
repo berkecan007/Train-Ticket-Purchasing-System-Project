@@ -1,0 +1,29 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: train_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devpass}
+      TZ: Europe/Istanbul
+      PGTZ: Europe/Istanbul
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./database/migrations/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./database/seeds/001_seed_data.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+      - ./database/seeds/002_rolling_trips.sql:/docker-entrypoint-initdb.d/03_trips.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "train_db"]
+      interval: 3s
+      retries: 20
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-devpass}@db:5432/train_db
+      TZ: Europe/Istanbul
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
