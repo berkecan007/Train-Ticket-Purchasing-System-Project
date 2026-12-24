@@ -148,7 +148,7 @@ function swapStations() {
 /* ---------- 4. Sefer arama ve listeleme ---------- */
 
 async function searchJourneys(event) {
-  event.preventDefault(); // sayfanın yenilenmesini engeller
+  event?.preventDefault(); // sayfanın yenilenmesini engeller
   $('searchError').textContent = '';
 
   const origin = $('origin').value;

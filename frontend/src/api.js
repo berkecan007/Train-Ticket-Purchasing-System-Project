@@ -41,13 +41,21 @@ async function request(path, options) {
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    // Hata biçimi: { "error": { "code": "SEAT_TAKEN", "message": "..." } }
+    // Hata biçimi: { "code": "PRICE_CHANGED", "error": "...", "current_price_tl": ... }
+    // veya { "error": { "code": "SEAT_TAKEN", "message": "..." } }
     const message = data.error && data.error.message ? data.error.message : data.error;
-    throw new Error(message || 'Something went wrong. Please try again.');
+    const error = new Error(message || 'Something went wrong. Please try again.');
+    error.status = response.status;
+    error.code = data.code || (data.error && data.error.code);
+    if (data.current_price_tl !== undefined) {
+      error.currentPriceTl = data.current_price_tl;
+    } else if (data.currentPrice !== undefined) {
+      error.currentPriceTl = data.currentPrice;
+    }
+   throw error;
   }
   return data;
 }
-
 // "2026-12-20T08:00:00" -> "08:00"
 const timeOf = isoText => (isoText ? isoText.slice(11, 16) : null);
 

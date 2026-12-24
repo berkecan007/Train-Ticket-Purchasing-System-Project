@@ -11,10 +11,12 @@ services:
       - ./database/migrations/001_schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
       - ./database/seeds/001_seed_data.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
       - ./database/seeds/002_rolling_trips.sql:/docker-entrypoint-initdb.d/03_trips.sql:ro
+      - ./database/migrations/003_booking_token.sql:/docker-entrypoint-initdb.d/04_booking_token.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "train_db"]
       interval: 3s
       retries: 20
+
   api:
     build: .
     environment:
@@ -25,5 +27,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
 volumes:
   pgdata:
